@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CSCAN Quantum-Safe Asset Dashboard</title>
+  <style>
+    :root {
+      --bg:#f4f7fb; --card:#fff; --text:#172033; --muted:#667085;
+      --border:#e6eaf2; --primary:#2454ff; --danger:#dc2626;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--text)}
+    header{padding:24px;background:linear-gradient(135deg,#0f172a,#1d4ed8);color:white}
+    header h1{margin:0 0 8px;font-size:26px}
+    header p{margin:0;opacity:.88}
+    main{padding:24px;max-width:1280px;margin:auto}
+    .toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
+    input{padding:10px 12px;border:1px solid var(--border);border-radius:10px;min-width:360px}
+    button{padding:10px 14px;border:0;border-radius:10px;background:var(--primary);color:white;cursor:pointer;font-weight:700}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:14px;margin-bottom:18px}
+    .card{background:white;border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 8px 24px rgba(15,23,42,.06)}
+    .card small{color:var(--muted)} .metric{font-size:30px;font-weight:800;margin-top:8px}
+    .bars{display:grid;grid-template-columns:repeat(2,minmax(260px,1fr));gap:14px}
+    .section{margin-top:18px}
+    .bar-row{margin:12px 0}
+    .bar-label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:6px}
+    .bar-bg{height:10px;border-radius:999px;background:#edf1f7;overflow:hidden}
+    .bar-fill{height:100%;background:var(--primary);width:0%}
+    table{width:100%;border-collapse:collapse;background:white;border-radius:14px;overflow:hidden}
+    th,td{text-align:left;padding:12px;border-bottom:1px solid var(--border);font-size:13px}
+    th{color:var(--muted);background:#f9fafb}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:#eef2ff;font-weight:700;font-size:12px}
+    .status{color:var(--muted)} .error{color:var(--danger);font-weight:700}
+    .note{font-size:13px;color:var(--muted);margin-top:6px}
+    @media(max-width:800px){.grid,.bars{grid-template-columns:1fr}input{min-width:100%}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>CSCAN Quantum-Safe Asset Dashboard</h1>
+  <p>Monitoring inventaris aset kriptografi dari Wazuh / OpenSearch</p>
+</header>
+
+<main>
+  <div class="toolbar">
+    <div>
+      <input id="apiBase" placeholder="Masukkan API backend, contoh: https://xxxxx.trycloudflare.com" />
+      <div class="note">Untuk Railway, API Base harus URL publik dari backend/tunnel, bukan 192.168.x.x.</div>
+    </div>
+    <button onclick="loadData()">Refresh Data</button>
+  </div>
+
+  <p id="status" class="status">Masukkan API Base lalu klik Refresh Data.</p>
+
+  <div class="grid">
+    <div class="card"><small>Total Aset / Alert</small><div id="totalAssets" class="metric">0</div></div>
+    <div class="card"><small>Deprecated</small><div id="deprecated" class="metric">0</div></div>
+    <div class="card"><small>Quantum Vulnerable</small><div id="qv" class="metric">0</div></div>
+    <div class="card"><small>Critical</small><div id="critical" class="metric">0</div></div>
+  </div>
+
+  <div class="bars">
+    <div class="card"><h3>Distribusi Algoritma</h3><div id="algBars"></div></div>
+    <div class="card"><h3>Status Aset</h3><div id="statusBars"></div></div>
+    <div class="card"><h3>Quantum Risk</h3><div id="riskBars"></div></div>
+    <div class="card"><h3>Modul Scanner</h3><div id="moduleBars"></div></div>
+  </div>
+
+  <div class="card section">
+    <h3>Alert Terbaru</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Waktu</th><th>Agent</th><th>Modul</th><th>Algoritma</th>
+          <th>Key</th><th>Status</th><th>Risk</th><th>Severity</th><th>File/Asset</th>
+        </tr>
+      </thead>
+      <tbody id="alertsTable"></tbody>
+    </table>
+  </div>
+</main>
+
+<script>
+  const savedApi = localStorage.getItem("CSCAN_API_BASE");
+  if (savedApi) document.getElementById("apiBase").value = savedApi;
+
+  function sumValue(obj, keys) {
+    return keys.reduce((total, key) => total + Number(obj?.[key] || 0), 0);
+  }
+
+  function renderBars(id, data) {
+    const el = document.getElementById(id);
+    const entries = Object.entries(data || {}).filter(([k]) => k !== "-").sort((a,b) => b[1] - a[1]);
+    const max = Math.max(...entries.map(e => e[1]), 1);
+    if (!entries.length) {
+      el.innerHTML = "<p class='status'>Belum ada data.</p>";
+      return;
+    }
+    el.innerHTML = entries.map(([label, value]) => `
+      <div class="bar-row">
+        <div class="bar-label"><span>${label}</span><b>${value}</b></div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${(value / max) * 100}%"></div></div>
+      </div>
+    `).join("");
+  }
+
+  function renderTable(alerts) {
+    const tbody = document.getElementById("alertsTable");
+    tbody.innerHTML = (alerts || []).filter(a => a.module && a.module !== "-").map(a => `
+      <tr>
+        <td>${a.timestamp || "-"}</td>
+        <td>${a.agent || "-"}</td>
+        <td><span class="pill">${a.module || "-"}</span></td>
+        <td>${a.algorithm || "-"}</td>
+        <td>${a.keyLength || "-"}</td>
+        <td>${a.status || "-"}</td>
+        <td>${a.quantumRisk || "-"}</td>
+        <td>${a.severity || "-"}</td>
+        <td>${a.filePath || "-"}</td>
+      </tr>
+    `).join("");
+  }
+
+  async function loadData() {
+    const input = document.getElementById("apiBase");
+    const base = input.value.replace(/\/$/, "");
+    const status = document.getElementById("status");
+
+    if (!base) {
+      status.textContent = "API Base belum diisi.";
+      status.className = "error";
+      return;
+    }
+
+    localStorage.setItem("CSCAN_API_BASE", base);
+
+    try {
+      status.textContent = "Mengambil data dari backend...";
+      status.className = "status";
+
+      const res = await fetch(`${base}/api/cscan/summary`);
+      const data = await res.json();
+
+      if (!res.ok || data.error) throw new Error(data.error || data.detail || "Gagal mengambil data");
+
+      document.getElementById("totalAssets").textContent = data.totalAssets || 0;
+      document.getElementById("deprecated").textContent = sumValue(data.byStatus, ["DEP", "Deprecated", "deprecated"]);
+      document.getElementById("qv").textContent = sumValue(data.byQuantumRisk, ["QV", "Quantum Vulnerable", "quantum_vulnerable"]);
+      document.getElementById("critical").textContent = sumValue(data.bySeverity, ["C", "Critical", "critical", "12", "13", "14", "15"]);
+
+      renderBars("algBars", data.byAlgorithm);
+      renderBars("statusBars", data.byStatus);
+      renderBars("riskBars", data.byQuantumRisk);
+      renderBars("moduleBars", data.byModule);
+      renderTable(data.latest);
+
+      status.textContent = "Data berhasil dimuat.";
+    } catch (err) {
+      status.textContent = "Error: " + err.message;
+      status.className = "error";
+    }
+  }
+
+  if (savedApi) loadData();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "cscan-frontend-railway",
+  "version": "1.0.0",
+  "description": "Frontend CSCAN Quantum-Safe Asset Dashboard untuk Railway",
+  "scripts": {
+    "start": "serve . -l $PORT"
+  },
+  "dependencies": {
+    "serve": "^14.2.4"
+  }
+}
