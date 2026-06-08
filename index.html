@@ -139,7 +139,11 @@
       status.textContent = "Mengambil data dari backend...";
       status.className = "status";
 
-      const res = await fetch(`${base}/api/cscan/summary`);
+      const res = await fetch(`${base}/api/cscan/summary` , {
+        headers: {
+          "ngrok-skip-browser-warning": "true"
+        }
+      });
       const data = await res.json();
 
       if (!res.ok || data.error) throw new Error(data.error || data.detail || "Gagal mengambil data");
